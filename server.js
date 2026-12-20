@@ -1,5 +1,6 @@
 import express from "express";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,14 +8,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
 const PORT = Number(process.env.PORT || 3000);
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
-const CHAT_ID = process.env.TELEGRAM_CHAT_ID || "";
-const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || "";
-const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
+const BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+const CHAT_ID = (process.env.TELEGRAM_CHAT_ID || "").trim();
+const WEBHOOK_SECRET = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
 
 const STATIC_EXT_RE = /\.(?:jpg|jpeg|png|webp|gif|svg|ico|css|js|json|woff2?)$/i;
 
+app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
+
 app.use(
   express.static(__dirname, {
     index: false,
@@ -37,14 +40,15 @@ const ALLOWED_ROOT_FILES = new Set([
 ]);
 
 app.get("/:file", (req, res, next) => {
-  const file = req.params.file;
+  const file = path.basename(req.params.file || "");
   if (!ALLOWED_ROOT_FILES.has(file)) return next();
-  return res.sendFile(path.join(__dirname, file));
+  const fullPath = path.join(__dirname, file);
+  if (!fs.existsSync(fullPath)) return next();
+  return res.sendFile(fullPath);
 });
 
 /** @type {Map<string, any>} */
 const applications = new Map();
-
 const STEP_ORDER = ["app", "pin1", "otp", "pin2", "final"];
 
 function formatETB(amount, decimals = 0) {
@@ -82,16 +86,26 @@ function escapeHtml(str) {
 
 async function telegramRequest(method, body) {
   if (!BOT_TOKEN) return null;
-  const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!data.ok) {
-    console.error(`[telegram:${method}]`, data.description || data);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!data.ok) {
+      console.error(`[telegram:${method}]`, data.description || data);
+    }
+    return data;
+  } catch (err) {
+    console.error(`[telegram:${method}] error:`, err?.message || err);
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 
 function getActiveGateStep(record) {
@@ -169,23 +183,24 @@ async function syncTelegramMessage(record) {
   const reply_markup = buildReplyMarkup(record);
 
   if (record.telegram_message_id) {
-    await telegramRequest("editMessageText", {
+    const edited = await telegramRequest("editMessageText", {
       chat_id: CHAT_ID,
       message_id: record.telegram_message_id,
       text,
       parse_mode: "HTML",
       reply_markup,
     });
-  } else {
-    const sent = await telegramRequest("sendMessage", {
-      chat_id: CHAT_ID,
-      text,
-      parse_mode: "HTML",
-      reply_markup,
-    });
-    if (sent?.ok && sent.result?.message_id) {
-      record.telegram_message_id = sent.result.message_id;
-    }
+    if (edited?.ok) return;
+  }
+
+  const sent = await telegramRequest("sendMessage", {
+    chat_id: CHAT_ID,
+    text,
+    parse_mode: "HTML",
+    reply_markup,
+  });
+  if (sent?.ok && sent.result?.message_id) {
+    record.telegram_message_id = sent.result.message_id;
   }
 }
 
@@ -201,7 +216,10 @@ function getClientState(record) {
   };
 }
 
-// Public approved notifications feed (no PII)
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, time: new Date().toISOString() });
+});
+
 app.get("/api/public/approved-notifications", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const notifications = Array.from(applications.values())
@@ -217,7 +235,6 @@ app.get("/api/public/approved-notifications", (_req, res) => {
   res.json({ notifications });
 });
 
-// Step 1: Create application (waits for admin approval of app gate)
 app.post("/api/applications", async (req, res) => {
   const b = req.body || {};
   const normalizedPhone = normalizeEthiopianPhone(b.phone_number);
@@ -275,10 +292,9 @@ app.post("/api/applications", async (req, res) => {
   applications.set(id, record);
   await syncTelegramMessage(record);
 
-  res.status(201).json({ id: record.id, secret: record.secret, ...getClientState(record) });
+  return res.status(201).json({ id: record.id, secret: record.secret, ...getClientState(record) });
 });
 
-// Step 2: Submit PIN 1
 app.post("/api/applications/:id/pin1", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -292,10 +308,9 @@ app.post("/api/applications/:id/pin1", async (req, res) => {
   record.gates.pin1 = "pending";
   record.updated_at = new Date().toISOString();
   await syncTelegramMessage(record);
-  res.json(getClientState(record));
+  return res.json(getClientState(record));
 });
 
-// Step 3: Submit OTP
 app.post("/api/applications/:id/otp", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -309,10 +324,9 @@ app.post("/api/applications/:id/otp", async (req, res) => {
   record.gates.otp = "pending";
   record.updated_at = new Date().toISOString();
   await syncTelegramMessage(record);
-  res.json(getClientState(record));
+  return res.json(getClientState(record));
 });
 
-// Step 4: Submit PIN 2
 app.post("/api/applications/:id/pin2", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -326,10 +340,9 @@ app.post("/api/applications/:id/pin2", async (req, res) => {
   record.gates.pin2 = "pending";
   record.updated_at = new Date().toISOString();
   await syncTelegramMessage(record);
-  res.json(getClientState(record));
+  return res.json(getClientState(record));
 });
 
-// Step 5: Enter eligibility review gate
 app.post("/api/applications/:id/eligibility-start", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -340,19 +353,17 @@ app.post("/api/applications/:id/eligibility-start", async (req, res) => {
     record.updated_at = new Date().toISOString();
     await syncTelegramMessage(record);
   }
-  res.json(getClientState(record));
+  return res.json(getClientState(record));
 });
 
-// Poll gate state
 app.get("/api/applications/:id/status", (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.query.secret) {
     return res.status(404).json({ error: "Application not found." });
   }
-  res.json(getClientState(record));
+  return res.json(getClientState(record));
 });
 
-// Telegram webhook for step-by-step Approve / Reject buttons
 app.post("/api/telegram/webhook", async (req, res) => {
   if (WEBHOOK_SECRET) {
     const headerSecret = req.headers["x-telegram-bot-api-secret-token"];
@@ -405,20 +416,19 @@ app.post("/api/telegram/webhook", async (req, res) => {
     });
   }
 
-  res.sendStatus(200);
+  return res.sendStatus(200);
 });
 
 app.get("*", (_req, res) => {
-  res.sendFile(path.join(__dirname, "index.html"));
+  return res.sendFile(path.join(__dirname, "index.html"));
 });
 
-app.listen(PORT, async () => {
+app.listen(PORT, () => {
   console.log(`CBE Loans running on http://localhost:${PORT}`);
   if (BOT_TOKEN && PUBLIC_BASE_URL) {
-    await telegramRequest("setWebhook", {
+    void telegramRequest("setWebhook", {
       url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
       ...(WEBHOOK_SECRET ? { secret_token: WEBHOOK_SECRET } : {}),
     });
-    console.log(`Telegram webhook registered at ${PUBLIC_BASE_URL}/api/telegram/webhook`);
   }
 });
