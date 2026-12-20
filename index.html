@@ -339,7 +339,7 @@
             <section class="mx-auto max-w-6xl px-4 py-6 sm:py-8">
               <div class="relative min-h-[380px] sm:min-h-[460px] overflow-hidden rounded-3xl border border-rose-200 shadow-xl flex items-center">
                 <img src="/cbe-tower.jpg" alt="CBE Tower" class="absolute inset-0 h-full w-full object-cover" />
-                <div class="absolute inset-0 bg-gradient-to-r from-purple-950/90 via-violet-950/75 to-primary-dark/45"></div>
+                <div class="absolute inset-0 bg-gradient-to-r from-primary-dark/90 via-primary/75 to-slate-950/45"></div>
                 <div class="relative z-10 px-6 py-10 sm:px-12 max-w-2xl text-white">
                   <span class="inline-block w-fit rounded-full bg-white/15 border border-white/30 px-3.5 py-1 text-xs font-bold tracking-wide">
                     ${t(I18N.heroTag)}
@@ -347,7 +347,7 @@
                   <h1 class="mt-4 text-3xl sm:text-5xl font-extrabold leading-tight tracking-tight">
                     ${t(I18N.heroTitle)}
                   </h1>
-                  <p class="mt-4 text-sm sm:text-base text-purple-100/95 leading-relaxed">
+                  <p class="mt-4 text-sm sm:text-base text-rose-100/95 leading-relaxed">
                     ${t(I18N.heroDesc)}
                   </p>
                   <div class="mt-6 flex flex-wrap gap-3">
@@ -641,7 +641,7 @@
 
                 <div>
                   <label class="mb-2 block text-sm font-semibold text-slate-800">${t(I18N.lblDuration)}</label>
-                  <div class="flex flex-wrap gap-2">
+                  <div id="durationGroup" class="flex flex-wrap gap-2">
                     ${DURATIONS.map((m) => {
                       const active = formDraft.loan_duration === m;
                       return `<button type="button" data-duration="${m}" class="rounded-full px-4 py-1.5 text-xs font-bold transition ${
@@ -695,6 +695,15 @@
           if (amtLabel) amtLabel.textContent = fmtETB(formDraft.loan_amount);
           if (calcMonthly) calcMonthly.textContent = fmtETB(monthlyPayment, 2);
           if (calcTotal) calcTotal.textContent = fmtETB(totalPayback, 2);
+
+          document.querySelectorAll("[data-duration]").forEach((btn) => {
+            const active = Number(btn.getAttribute("data-duration")) === formDraft.loan_duration;
+            btn.className = `rounded-full px-4 py-1.5 text-xs font-bold transition ${
+              active
+                ? "bg-primary text-white shadow"
+                : "border border-rose-200 bg-rose-50 text-primary-dark hover:bg-rose-100"
+            }`;
+          });
         }
 
         function wireBoxAutoAdvance(group) {
@@ -818,7 +827,8 @@
           const townSel = document.getElementById("f_town");
           if (regionSel && townSel) {
             regionSel.onchange = () => {
-              captureFormDraft();
+              formDraft.region = regionSel.value;
+              formDraft.town = "";
               const towns = ETHIOPIAN_REGIONS[regionSel.value] || [];
               townSel.innerHTML = `<option value="">${t(I18N.selectTown)}</option>` + towns.map((tw) => `<option value="${tw}">${tw}</option>`).join("");
             };
@@ -834,9 +844,8 @@
 
           document.querySelectorAll("[data-duration]").forEach((btn) => {
             btn.onclick = () => {
-              captureFormDraft();
               formDraft.loan_duration = Number(btn.getAttribute("data-duration"));
-              render();
+              updateCalculatorDom();
             };
           });
 
