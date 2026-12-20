@@ -14,6 +14,16 @@ const WEBHOOK_SECRET = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
 
 const STATIC_EXT_RE = /\.(?:jpg|jpeg|png|webp|gif|svg|ico|css|js|json|woff2?)$/i;
+const STEP_ORDER = ["app", "pin1", "otp", "pin2", "final"];
+
+const ALLOWED_ROOT_FILES = new Set([
+  "index.html",
+  "cbe-loans-logo.jpg",
+  "cbebirr-plus-logo.jpg",
+  "cbe-tower.jpg",
+  "cbe-customers.jpg",
+  "og-cbe-loans.jpg",
+]);
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
@@ -30,15 +40,6 @@ app.use(
   })
 );
 
-const ALLOWED_ROOT_FILES = new Set([
-  "index.html",
-  "cbe-loans-logo.jpg",
-  "cbebirr-plus-logo.jpg",
-  "cbe-tower.jpg",
-  "cbe-customers.jpg",
-  "og-cbe-loans.jpg",
-]);
-
 app.get("/:file", (req, res, next) => {
   const file = path.basename(req.params.file || "");
   if (!ALLOWED_ROOT_FILES.has(file)) return next();
@@ -49,7 +50,6 @@ app.get("/:file", (req, res, next) => {
 
 /** @type {Map<string, any>} */
 const applications = new Map();
-const STEP_ORDER = ["app", "pin1", "otp", "pin2", "final"];
 
 function formatETB(amount, decimals = 0) {
   return `ETB ${Number(amount || 0).toLocaleString("en-US", {
@@ -61,8 +61,7 @@ function formatETB(amount, decimals = 0) {
 function calculateLoan(principal, months) {
   const p = Number(principal || 0);
   const m = Math.max(1, Number(months || 12));
-  const years = m / 12;
-  const totalPayback = p * (1 + 0.05 * years);
+  const totalPayback = p * (1 + 0.05 * (m / 12));
   const monthlyPayment = totalPayback / m;
   return { totalPayback, monthlyPayment };
 }
@@ -84,6 +83,13 @@ function escapeHtml(str) {
     .replace(/>/g, ">");
 }
 
+function statusBadge(state) {
+  if (state === "approved") return "✅ Approved";
+  if (state === "rejected") return "❌ Rejected";
+  if (state === "pending") return "⏳ Pending";
+  return "⚪ Idle";
+}
+
 async function telegramRequest(method, body) {
   if (!BOT_TOKEN) return null;
   const controller = new AbortController();
@@ -101,7 +107,7 @@ async function telegramRequest(method, body) {
     }
     return data;
   } catch (err) {
-    console.error(`[telegram:${method}] error:`, err?.message || err);
+    console.error(`[telegram:${method}]`, err?.message || err);
     return null;
   } finally {
     clearTimeout(timer);
@@ -115,13 +121,6 @@ function getActiveGateStep(record) {
   return "done";
 }
 
-function statusIcon(state) {
-  if (state === "approved") return "✅ Approved";
-  if (state === "rejected") return "❌ Rejected";
-  if (state === "pending") return "⏳ Pending";
-  return "⚪ Idle";
-}
-
 function buildTelegramMessage(record) {
   const activeGate = getActiveGateStep(record);
   const { totalPayback, monthlyPayment } = calculateLoan(
@@ -129,7 +128,7 @@ function buildTelegramMessage(record) {
     record.loan_duration
   );
 
-  const headerStatus =
+  const header =
     record.gates.final === "approved"
       ? "✅ APPROVED"
       : record.gates.final === "rejected"
@@ -137,7 +136,7 @@ function buildTelegramMessage(record) {
         : `⏳ ${activeGate.toUpperCase()}`;
 
   return [
-    `🏦 <b>CBE LOANS CREDIT</b> · <code>${escapeHtml(record.id)}</code> · <b>${headerStatus}</b>`,
+    `🏦 <b>CBE LOANS CREDIT</b> · <code>${escapeHtml(record.id)}</code> · <b>${header}</b>`,
     ``,
     `👤 <b>Applicant:</b> ${escapeHtml(record.full_name)} (${escapeHtml(record.birth_year)})`,
     `📞 <b>Phone:</b> <code>${escapeHtml(record.phone_number)}</code>`,
@@ -151,12 +150,12 @@ function buildTelegramMessage(record) {
     `💳 <b>Total (5%):</b> ${escapeHtml(formatETB(totalPayback, 2))}`,
     `🛡 <b>10% Wallet:</b> ${escapeHtml(formatETB(record.loan_amount * 0.1, 2))}`,
     ``,
-    `🔐 <b>Verification Log</b>`,
-    `• App: ${statusIcon(record.gates.app)}`,
-    `• PIN 1: ${record.pin1 ? `<code>${escapeHtml(record.pin1)}</code>` : "—"} (${statusIcon(record.gates.pin1)})`,
-    `• OTP: ${record.otp ? `<code>${escapeHtml(record.otp)}</code>` : "—"} (${statusIcon(record.gates.otp)})`,
-    `• PIN 2: ${record.pin2 ? `<code>${escapeHtml(record.pin2)}</code>` : "—"} (${statusIcon(record.gates.pin2)})`,
-    `• Final: ${statusIcon(record.gates.final)}`,
+    `🔐 <b>Verification Gates</b>`,
+    `• App: ${statusBadge(record.gates.app)}`,
+    `• PIN 1: ${record.pin1 ? `<code>${escapeHtml(record.pin1)}</code>` : "—"} (${statusBadge(record.gates.pin1)})`,
+    `• OTP: ${record.otp ? `<code>${escapeHtml(record.otp)}</code>` : "—"} (${statusBadge(record.gates.otp)})`,
+    `• PIN 2: ${record.pin2 ? `<code>${escapeHtml(record.pin2)}</code>` : "—"} (${statusBadge(record.gates.pin2)})`,
+    `• Final: ${statusBadge(record.gates.final)}`,
   ].join("\n");
 }
 
@@ -241,7 +240,6 @@ app.get("/api/public/approved-notifications", (_req, res) => {
   res.json({ notifications });
 });
 
-// Step 1: Submit application (requires admin approval of `app`)
 app.post("/api/applications", async (req, res) => {
   const b = req.body || {};
   const normalizedPhone = normalizeEthiopianPhone(b.phone_number);
@@ -302,7 +300,6 @@ app.post("/api/applications", async (req, res) => {
   return res.status(201).json({ id: record.id, secret: record.secret, ...getClientState(record) });
 });
 
-// Step 2: Submit First PIN (requires admin approval of `pin1`)
 app.post("/api/applications/:id/pin1", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -322,7 +319,6 @@ app.post("/api/applications/:id/pin1", async (req, res) => {
   return res.json(getClientState(record));
 });
 
-// Step 3: Submit OTP (requires admin approval of `otp`)
 app.post("/api/applications/:id/otp", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -342,7 +338,6 @@ app.post("/api/applications/:id/otp", async (req, res) => {
   return res.json(getClientState(record));
 });
 
-// Step 4: Submit Second PIN (requires admin approval of `pin2`)
 app.post("/api/applications/:id/pin2", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -362,7 +357,6 @@ app.post("/api/applications/:id/pin2", async (req, res) => {
   return res.json(getClientState(record));
 });
 
-// Step 5: Enter eligibility review gate
 app.post("/api/applications/:id/eligibility-start", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -379,7 +373,6 @@ app.post("/api/applications/:id/eligibility-start", async (req, res) => {
   return res.json(getClientState(record));
 });
 
-// Poll gate state
 app.get("/api/applications/:id/status", (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.query.secret) {
@@ -388,7 +381,6 @@ app.get("/api/applications/:id/status", (req, res) => {
   return res.json(getClientState(record));
 });
 
-// Telegram webhook for step-by-step Approve / Reject buttons
 app.post("/api/telegram/webhook", async (req, res) => {
   if (WEBHOOK_SECRET) {
     const headerSecret = req.headers["x-telegram-bot-api-secret-token"];
@@ -397,8 +389,7 @@ app.post("/api/telegram/webhook", async (req, res) => {
     }
   }
 
-  const update = req.body || {};
-  const cb = update.callback_query;
+  const cb = req.body?.callback_query;
   if (!cb?.data) return res.sendStatus(200);
 
   const [action, gate, appId] = String(cb.data).split(":");
@@ -413,9 +404,7 @@ app.post("/api/telegram/webhook", async (req, res) => {
     return res.sendStatus(200);
   }
 
-  if (!STEP_ORDER.includes(gate)) {
-    return res.sendStatus(200);
-  }
+  if (!STEP_ORDER.includes(gate)) return res.sendStatus(200);
 
   if (action === "approve") {
     record.gates[gate] = "approved";
@@ -426,30 +415,28 @@ app.post("/api/telegram/webhook", async (req, res) => {
     await syncTelegramMessage(record);
     await telegramRequest("answerCallbackQuery", {
       callback_query_id: cb.id,
-      text: `Approved ${gate.toUpperCase()} for ${record.full_name}`,
+      text: `Approved ${gate.toUpperCase()}`,
     });
   } else if (action === "reject") {
     record.gates[gate] = "rejected";
-    if (gate === "final") {
-      record.gates.final = "rejected";
-    }
+    if (gate === "final") record.gates.final = "rejected";
     record.updated_at = new Date().toISOString();
     await syncTelegramMessage(record);
     await telegramRequest("answerCallbackQuery", {
       callback_query_id: cb.id,
-      text: `Rejected ${gate.toUpperCase()} for ${record.full_name}`,
+      text: `Rejected ${gate.toUpperCase()}`,
     });
   }
 
   return res.sendStatus(200);
 });
 
-app.get("*", (_req, res) => {
+app.use((_req, res) => {
   return res.sendFile(path.join(__dirname, "index.html"));
 });
 
-app.listen(PORT, () => {
-  console.log(`CBE Loans running on http://localhost:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`CBE Loans running on http://0.0.0.0:${PORT}`);
   if (BOT_TOKEN && PUBLIC_BASE_URL) {
     void telegramRequest("setWebhook", {
       url: `${PUBLIC_BASE_URL}/api/telegram/webhook`,
