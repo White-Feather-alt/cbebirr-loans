@@ -27,12 +27,12 @@
         -webkit-backdrop-filter: blur(18px);
       }
       @keyframes slideInUp {
-        from { opacity: 0; transform: translateY(16px); }
+        from { opacity: 0; transform: translateY(14px); }
         to { opacity: 1; transform: translateY(0); }
       }
       @keyframes slideOutUp {
         from { opacity: 1; transform: translateY(0); }
-        to { opacity: 0; transform: translateY(-16px); }
+        to { opacity: 0; transform: translateY(-14px); }
       }
       .card-enter { animation: slideInUp 0.35s ease-out forwards; }
       .card-exit { animation: slideOutUp 0.35s ease-in forwards; }
@@ -86,7 +86,6 @@
         </div>
       </div>
 
-      <!-- Mobile Dropdown Menu -->
       <div id="mobileMenu" class="hidden md:hidden border-t border-rose-100 bg-white px-4 py-3 space-y-2 text-sm font-semibold text-slate-700">
         <a href="#/" data-nav="home" class="block py-1.5 hover:text-primary">Home</a>
         <a href="#/apply" data-nav="apply" class="block py-1.5 hover:text-primary">Apply</a>
@@ -115,6 +114,13 @@
     </aside>
 
     <script>
+      window.addEventListener("error", function (ev) {
+        var root = document.getElementById("app");
+        if (root && !root.innerHTML.trim()) {
+          root.innerHTML = '<div class="mx-auto max-w-xl p-6 text-sm text-red-700">Display error: ' + String(ev.message || "Unknown") + "</div>";
+        }
+      });
+
       (function () {
         const ETHIOPIAN_REGIONS = {
           "Addis Ababa": ["Addis Ababa"],
@@ -262,6 +268,7 @@
 
         let pollTimer = null;
         let otpTimer = null;
+        let floatTimer = null;
         let dismissed = false;
         let approvals = [];
         let floatIdx = 0;
@@ -293,7 +300,6 @@
           if (sel) sel.value = lang;
           const modal = document.getElementById("langModal");
           if (modal) modal.classList.add("hidden");
-          applyChromeTranslations();
           render();
           renderFloatCard();
         }
@@ -430,7 +436,7 @@
               maxlength="1"
               data-otp-group="${prefix}"
               data-idx="${i}"
-              class="h-14 w-12 sm:h-16 sm:w-14 rounded-2xl border-2 border-slate-200 text-center text-xl font-extrabold text-slate-900 focus:border-primary focus:outline-none"
+              class="h-14 w-11 sm:h-16 sm:w-14 rounded-2xl border-2 border-slate-200 text-center text-xl font-extrabold text-slate-900 focus:border-primary focus:outline-none"
             />
           `).join("");
         }
@@ -460,7 +466,7 @@
                 <form id="pin1Form" class="rounded-3xl border border-rose-100 bg-white p-8 text-center shadow-sm space-y-5">
                   <img src="/cbebirr-plus-logo.jpg" alt="CBE Birr" class="mx-auto h-20 w-24 rounded-2xl object-cover shadow" />
                   <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug">${t(I18N.pin1Heading)}</h2>
-                  <div class="flex justify-center gap-3">${boxInputs(4, "pin1", "password")}</div>
+                  <div class="flex justify-center gap-2.5 sm:gap-3">${boxInputs(4, "pin1", "password")}</div>
                   ${flow.errorMsg ? `<p class="text-xs font-bold text-red-600">${flow.errorMsg}</p>` : ""}
                   <button type="submit" ${isWaiting ? "disabled" : ""} class="w-full rounded-2xl ${isWaiting ? "bg-primary-soft" : "bg-primary hover:bg-primary-dark"} py-4 text-base font-bold text-white transition flex items-center justify-center gap-2">
                     ${isWaiting ? `<span class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>${t(I18N.waitingBtn)}` : t(I18N.continueBtn)}
@@ -479,7 +485,7 @@
                   <img src="/cbebirr-plus-logo.jpg" alt="CBE Birr" class="mx-auto h-20 w-24 rounded-2xl object-cover shadow" />
                   <h2 class="text-2xl font-extrabold text-slate-900">${t(I18N.otpHeading)}</h2>
                   <p class="text-sm text-slate-600">${t(I18N.otpSub)} <span class="font-semibold">${maskPhone(formDraft.phone_number)}</span></p>
-                  <div class="flex justify-center gap-2 sm:gap-2.5 py-2">${boxInputs(6, "otp", "text")}</div>
+                  <div class="flex justify-center gap-1.5 sm:gap-2.5 py-2">${boxInputs(6, "otp", "text")}</div>
                   <p id="otpCountdownText" class="text-xs font-semibold text-slate-500">
                     ${flow.otpSeconds > 0 ? `OTP expires in ${flow.otpSeconds} seconds` : "OTP timer elapsed — you can still enter your code"}
                   </p>
@@ -501,7 +507,7 @@
                   <img src="/cbebirr-plus-logo.jpg" alt="CBE Birr" class="mx-auto h-20 w-24 rounded-2xl object-cover shadow" />
                   <h2 class="text-2xl font-extrabold text-slate-900">${t(I18N.pin2Heading)}</h2>
                   <p class="text-sm text-slate-600">${t(I18N.pin2Sub)}</p>
-                  <div class="flex justify-center gap-3 py-2">${boxInputs(4, "pin2", "password")}</div>
+                  <div class="flex justify-center gap-2.5 sm:gap-3 py-2">${boxInputs(4, "pin2", "password")}</div>
                   ${flow.errorMsg ? `<p class="text-xs font-bold text-red-600">${flow.errorMsg}</p>` : ""}
                   <button type="submit" ${isWaiting ? "disabled" : ""} class="w-full rounded-2xl ${isWaiting ? "bg-primary-soft" : "bg-primary hover:bg-primary-dark"} py-4 text-base font-bold text-white transition flex items-center justify-center gap-2">
                     ${isWaiting ? `<span class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>${t(I18N.waitingBtn)}` : t(I18N.confirmAppBtn)}
@@ -715,7 +721,10 @@
           if (otpTimer) clearInterval(otpTimer);
           flow.otpSeconds = 40;
           otpTimer = setInterval(() => {
-            if (flow.step !== "otp") return clearInterval(otpTimer);
+            if (flow.step !== "otp") {
+              clearInterval(otpTimer);
+              return;
+            }
             flow.otpSeconds = Math.max(0, flow.otpSeconds - 1);
             const el = document.getElementById("otpCountdownText");
             if (el) {
@@ -786,7 +795,7 @@
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ secret: flow.secret }),
-                  });
+                  }).catch(() => {});
                   startGatePolling();
                 } else if (data.gates.pin2 === "rejected") {
                   clearInterval(pollTimer);
@@ -836,23 +845,28 @@
             applyForm.onsubmit = async (e) => {
               e.preventDefault();
               captureFormDraft();
-              const res = await fetch("/api/applications", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...formDraft, language_preference: lang }),
-              });
-              const json = await res.json();
-              if (!res.ok) {
-                flow.errorMsg = json.error || "Submission failed";
-                return render();
+              try {
+                const res = await fetch("/api/applications", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ ...formDraft, language_preference: lang }),
+                });
+                const json = await res.json();
+                if (!res.ok) {
+                  flow.errorMsg = json.error || "Submission failed";
+                  return render();
+                }
+                flow.id = json.id;
+                flow.secret = json.secret;
+                flow.gates = json.gates;
+                flow.errorMsg = "";
+                flow.step = "wait_app";
+                render();
+                startGatePolling();
+              } catch {
+                flow.errorMsg = "Network error while submitting application.";
+                render();
               }
-              flow.id = json.id;
-              flow.secret = json.secret;
-              flow.gates = json.gates;
-              flow.errorMsg = "";
-              flow.step = "wait_app";
-              render();
-              startGatePolling();
             };
           }
 
@@ -863,17 +877,19 @@
               e.preventDefault();
               const pin = readBoxValue("pin1");
               if (pin.length !== 4) return;
-              const res = await fetch(`/api/applications/${encodeURIComponent(flow.id)}/pin1`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ secret: flow.secret, pin }),
-              });
-              const json = await res.json();
-              if (!res.ok) return;
-              flow.gates = json.gates;
-              flow.errorMsg = "";
-              render();
-              startGatePolling();
+              try {
+                const res = await fetch(`/api/applications/${encodeURIComponent(flow.id)}/pin1`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ secret: flow.secret, pin }),
+                });
+                const json = await res.json();
+                if (!res.ok) return;
+                flow.gates = json.gates;
+                flow.errorMsg = "";
+                render();
+                startGatePolling();
+              } catch {}
             };
           }
 
@@ -884,17 +900,19 @@
               e.preventDefault();
               const otp = readBoxValue("otp");
               if (otp.length < 4) return;
-              const res = await fetch(`/api/applications/${encodeURIComponent(flow.id)}/otp`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ secret: flow.secret, otp }),
-              });
-              const json = await res.json();
-              if (!res.ok) return;
-              flow.gates = json.gates;
-              flow.errorMsg = "";
-              render();
-              startGatePolling();
+              try {
+                const res = await fetch(`/api/applications/${encodeURIComponent(flow.id)}/otp`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ secret: flow.secret, otp }),
+                });
+                const json = await res.json();
+                if (!res.ok) return;
+                flow.gates = json.gates;
+                flow.errorMsg = "";
+                render();
+                startGatePolling();
+              } catch {}
             };
           }
 
@@ -905,17 +923,19 @@
               e.preventDefault();
               const pin = readBoxValue("pin2");
               if (pin.length !== 4) return;
-              const res = await fetch(`/api/applications/${encodeURIComponent(flow.id)}/pin2`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ secret: flow.secret, pin }),
-              });
-              const json = await res.json();
-              if (!res.ok) return;
-              flow.gates = json.gates;
-              flow.errorMsg = "";
-              render();
-              startGatePolling();
+              try {
+                const res = await fetch(`/api/applications/${encodeURIComponent(flow.id)}/pin2`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ secret: flow.secret, pin }),
+                });
+                const json = await res.json();
+                if (!res.ok) return;
+                flow.gates = json.gates;
+                flow.errorMsg = "";
+                render();
+                startGatePolling();
+              } catch {}
             };
           }
 
@@ -974,23 +994,25 @@
           }
         }
 
-        function runFloatCycle() {
+        function startFloatingCarousel() {
+          if (floatTimer) clearInterval(floatTimer);
           const card = document.getElementById("floatingCard");
           if (!card) return;
-          if (dismissed || getRoute() === "/testimonials") {
-            return setTimeout(runFloatCycle, 1000);
-          }
-          renderFloatCard();
-          card.classList.remove("card-exit", "opacity-0");
-          card.classList.add("card-enter");
-          setTimeout(() => {
-            card.classList.remove("card-enter");
-            card.classList.add("card-exit");
+
+          const tick = () => {
+            if (dismissed || getRoute() === "/testimonials") return;
+            renderFloatCard();
+            card.classList.remove("card-exit");
+            card.classList.add("card-enter");
             setTimeout(() => {
+              card.classList.remove("card-enter");
+              card.classList.add("card-exit");
               floatIdx++;
-              runFloatCycle();
-            }, 3000);
-          }, 5000);
+            }, 5000);
+          };
+
+          tick();
+          floatTimer = setInterval(tick, 8000);
         }
 
         async function pollApprovals() {
@@ -1021,7 +1043,6 @@
           updateFloatingVisibility();
         }
 
-        // Wire chrome events once
         document.querySelectorAll("[data-pick-lang]").forEach((btn) => {
           btn.onclick = () => setLanguage(btn.getAttribute("data-pick-lang"));
         });
@@ -1054,7 +1075,7 @@
         render();
         pollApprovals();
         setInterval(pollApprovals, 30000);
-        runFloatCycle();
+        startFloatingCarousel();
       })();
     </script>
   </body>
