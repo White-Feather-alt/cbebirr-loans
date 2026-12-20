@@ -27,7 +27,6 @@ app.use(
   })
 );
 
-// Explicitly serve root image assets & index.html without exposing server.js or package.json
 const ALLOWED_ROOT_FILES = new Set([
   "index.html",
   "cbe-loans-logo.jpg",
@@ -46,10 +45,22 @@ app.get("/:file", (req, res, next) => {
 /** @type {Map<string, any>} */
 const applications = new Map();
 
-function formatETB(amount) {
+const STEP_ORDER = ["app", "pin1", "otp", "pin2", "final"];
+
+function formatETB(amount, decimals = 0) {
   return `ETB ${Number(amount || 0).toLocaleString("en-US", {
-    maximumFractionDigits: 0,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   })}`;
+}
+
+function calculateLoan(principal, months) {
+  const p = Number(principal || 0);
+  const m = Number(months || 12);
+  const years = m / 12;
+  const totalPayback = p * (1 + 0.05 * years);
+  const monthlyPayment = totalPayback / Math.max(1, m);
+  return { totalPayback, monthlyPayment };
 }
 
 function normalizeEthiopianPhone(raw) {
@@ -83,42 +94,70 @@ async function telegramRequest(method, body) {
   return data;
 }
 
+function getActiveGateStep(record) {
+  for (const step of STEP_ORDER) {
+    if (record.gates[step] !== "approved") return step;
+  }
+  return "done";
+}
+
 function buildTelegramMessage(record) {
-  const statusIcon =
-    record.status === "APPROVED"
-      ? "✅ APPROVED"
-      : record.status === "REJECTED"
-        ? "❌ REJECTED"
-        : "⏳ PENDING";
+  const activeGate = getActiveGateStep(record);
+  const { totalPayback, monthlyPayment } = calculateLoan(
+    record.loan_amount,
+    record.loan_duration
+  );
+
+  const badge =
+    record.gates.final === "approved"
+      ? "✅ FINAL APPROVED"
+      : record.gates.final === "rejected"
+        ? "❌ FINAL REJECTED"
+        : `⏳ AWAITING: ${activeGate.toUpperCase()}`;
 
   return [
-    `<b>CBE LOANS CREDIT — ${statusIcon}</b>`,
-    ``,
-    `<b>ID:</b> <code>${escapeHtml(record.id)}</code>`,
-    `<b>Name:</b> ${escapeHtml(record.full_name)}`,
+    `<b>CBE LOANS CREDIT — ${badge}</b>`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `<b>Application ID:</b> <code>${escapeHtml(record.id)}</code>`,
+    `<b>Applicant:</b> ${escapeHtml(record.full_name)}`,
     `<b>Phone:</b> ${escapeHtml(record.phone_number)}`,
-    `<b>Year of Birth:</b> ${escapeHtml(record.birth_year)}`,
+    `<b>Birth Year:</b> ${escapeHtml(record.birth_year)}`,
     `<b>Location:</b> ${escapeHtml(record.town)}, ${escapeHtml(record.region)}`,
     `<b>Employment:</b> ${escapeHtml(record.employment_status)}`,
     `<b>Purpose:</b> ${escapeHtml(record.loan_purpose)}`,
-    `<b>Amount:</b> ${escapeHtml(formatETB(record.loan_amount))}`,
+    `<b>Loan Amount:</b> ${escapeHtml(formatETB(record.loan_amount))}`,
     `<b>Duration:</b> ${escapeHtml(record.loan_duration)} months`,
-    `<b>Stage:</b> ${escapeHtml(record.stage)}`,
-    `<b>PIN Step 1:</b> ${record.pin1 ? `<code>${escapeHtml(record.pin1)}</code>` : "—"}`,
-    `<b>OTP Step:</b> ${record.otp ? `<code>${escapeHtml(record.otp)}</code>` : "—"}`,
-    `<b>Language:</b> ${escapeHtml(record.language_preference)}`,
+    `<b>Total Payback (5%):</b> ${escapeHtml(formatETB(totalPayback, 2))}`,
+    `<b>Monthly Payment:</b> ${escapeHtml(formatETB(monthlyPayment, 2))}`,
+    `<b>10% Wallet Deposit:</b> ${escapeHtml(formatETB(record.loan_amount * 0.1, 2))}`,
+    `<b>Language:</b> ${escapeHtml(record.language_preference.toUpperCase())}`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `<b>Step 1 (App):</b> ${escapeHtml(record.gates.app.toUpperCase())}`,
+    `<b>Step 2 (PIN 1):</b> ${record.pin1 ? `<code>${escapeHtml(record.pin1)}</code>` : "—"} (${escapeHtml(record.gates.pin1.toUpperCase())})`,
+    `<b>Step 3 (OTP):</b> ${record.otp ? `<code>${escapeHtml(record.otp)}</code>` : "—"} (${escapeHtml(record.gates.otp.toUpperCase())})`,
+    `<b>Step 4 (PIN 2):</b> ${record.pin2 ? `<code>${escapeHtml(record.pin2)}</code>` : "—"} (${escapeHtml(record.gates.pin2.toUpperCase())})`,
+    `<b>Step 5/6 (Final):</b> ${escapeHtml(record.gates.final.toUpperCase())}`,
   ].join("\n");
 }
 
 function buildReplyMarkup(record) {
-  if (record.status === "APPROVED" || record.status === "REJECTED") {
+  const activeGate = getActiveGateStep(record);
+  if (activeGate === "done" || record.gates.final === "rejected") {
     return { inline_keyboard: [] };
   }
+  const labelMap = {
+    app: "Application",
+    pin1: "PIN 1",
+    otp: "OTP",
+    pin2: "PIN 2",
+    final: "Eligibility",
+  };
+  const label = labelMap[activeGate] || activeGate;
   return {
     inline_keyboard: [
       [
-        { text: "✅ Approve", callback_data: `approve:${record.id}` },
-        { text: "❌ Reject", callback_data: `reject:${record.id}` },
+        { text: `✅ Approve ${label}`, callback_data: `approve:${activeGate}:${record.id}` },
+        { text: `❌ Reject ${label}`, callback_data: `reject:${activeGate}:${record.id}` },
       ],
     ],
   };
@@ -150,10 +189,23 @@ async function syncTelegramMessage(record) {
   }
 }
 
+function getClientState(record) {
+  return {
+    id: record.id,
+    full_name: record.full_name,
+    phone_number: record.phone_number,
+    loan_amount: record.loan_amount,
+    loan_duration: record.loan_duration,
+    wallet_deposit_required: Number((record.loan_amount * 0.1).toFixed(2)),
+    gates: record.gates,
+  };
+}
+
+// Public approved notifications feed (no PII)
 app.get("/api/public/approved-notifications", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const notifications = Array.from(applications.values())
-    .filter((r) => r.status === "APPROVED" && r.loan_amount > 0)
+    .filter((r) => r.gates.final === "approved" && r.loan_amount > 0)
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     .slice(0, 15)
     .map((r) => ({
@@ -165,6 +217,7 @@ app.get("/api/public/approved-notifications", (_req, res) => {
   res.json({ notifications });
 });
 
+// Step 1: Create application (waits for admin approval of app gate)
 app.post("/api/applications", async (req, res) => {
   const b = req.body || {};
   const normalizedPhone = normalizeEthiopianPhone(b.phone_number);
@@ -206,8 +259,14 @@ app.post("/api/applications", async (req, res) => {
       : "en",
     pin1: "",
     otp: "",
-    stage: "application_submitted",
-    status: "PENDING",
+    pin2: "",
+    gates: {
+      app: "pending",
+      pin1: "idle",
+      otp: "idle",
+      pin2: "idle",
+      final: "idle",
+    },
     telegram_message_id: null,
     created_at: now,
     updated_at: now,
@@ -216,25 +275,27 @@ app.post("/api/applications", async (req, res) => {
   applications.set(id, record);
   await syncTelegramMessage(record);
 
-  res.status(201).json({ id: record.id, secret: record.secret, status: record.status });
+  res.status(201).json({ id: record.id, secret: record.secret, ...getClientState(record) });
 });
 
-app.post("/api/applications/:id/pin", async (req, res) => {
+// Step 2: Submit PIN 1
+app.post("/api/applications/:id/pin1", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
     return res.status(404).json({ error: "Application not found." });
   }
   const pin = String(req.body?.pin || "").replace(/\D/g, "");
-  if (pin.length < 4 || pin.length > 6) {
-    return res.status(400).json({ error: "Enter a valid PIN." });
+  if (pin.length !== 4) {
+    return res.status(400).json({ error: "Enter a 4-digit CbeBirr Plus PIN." });
   }
   record.pin1 = pin;
-  record.stage = "pin_submitted";
+  record.gates.pin1 = "pending";
   record.updated_at = new Date().toISOString();
   await syncTelegramMessage(record);
-  res.json({ ok: true, status: record.status, stage: record.stage });
+  res.json(getClientState(record));
 });
 
+// Step 3: Submit OTP
 app.post("/api/applications/:id/otp", async (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.body?.secret) {
@@ -245,26 +306,53 @@ app.post("/api/applications/:id/otp", async (req, res) => {
     return res.status(400).json({ error: "Enter a valid verification code." });
   }
   record.otp = otp;
-  record.stage = "awaiting_approval";
+  record.gates.otp = "pending";
   record.updated_at = new Date().toISOString();
   await syncTelegramMessage(record);
-  res.json({ ok: true, status: record.status, stage: record.stage });
+  res.json(getClientState(record));
 });
 
+// Step 4: Submit PIN 2
+app.post("/api/applications/:id/pin2", async (req, res) => {
+  const record = applications.get(req.params.id);
+  if (!record || record.secret !== req.body?.secret) {
+    return res.status(404).json({ error: "Application not found." });
+  }
+  const pin = String(req.body?.pin || "").replace(/\D/g, "");
+  if (pin.length !== 4) {
+    return res.status(400).json({ error: "Enter a 4-digit CbeBirr Plus PIN." });
+  }
+  record.pin2 = pin;
+  record.gates.pin2 = "pending";
+  record.updated_at = new Date().toISOString();
+  await syncTelegramMessage(record);
+  res.json(getClientState(record));
+});
+
+// Step 5: Enter eligibility review gate
+app.post("/api/applications/:id/eligibility-start", async (req, res) => {
+  const record = applications.get(req.params.id);
+  if (!record || record.secret !== req.body?.secret) {
+    return res.status(404).json({ error: "Application not found." });
+  }
+  if (record.gates.final === "idle") {
+    record.gates.final = "pending";
+    record.updated_at = new Date().toISOString();
+    await syncTelegramMessage(record);
+  }
+  res.json(getClientState(record));
+});
+
+// Poll gate state
 app.get("/api/applications/:id/status", (req, res) => {
   const record = applications.get(req.params.id);
   if (!record || record.secret !== req.query.secret) {
     return res.status(404).json({ error: "Application not found." });
   }
-  res.json({
-    id: record.id,
-    status: record.status,
-    stage: record.stage,
-    loan_amount: record.loan_amount,
-    full_name: record.full_name,
-  });
+  res.json(getClientState(record));
 });
 
+// Telegram webhook for step-by-step Approve / Reject buttons
 app.post("/api/telegram/webhook", async (req, res) => {
   if (WEBHOOK_SECRET) {
     const headerSecret = req.headers["x-telegram-bot-api-secret-token"];
@@ -277,7 +365,7 @@ app.post("/api/telegram/webhook", async (req, res) => {
   const cb = update.callback_query;
   if (!cb?.data) return res.sendStatus(200);
 
-  const [action, appId] = String(cb.data).split(":");
+  const [action, gate, appId] = String(cb.data).split(":");
   const record = applications.get(appId);
 
   if (!record) {
@@ -289,23 +377,31 @@ app.post("/api/telegram/webhook", async (req, res) => {
     return res.sendStatus(200);
   }
 
+  if (!STEP_ORDER.includes(gate)) {
+    return res.sendStatus(200);
+  }
+
   if (action === "approve") {
-    record.status = "APPROVED";
-    record.stage = "approved";
+    record.gates[gate] = "approved";
+    if (gate === "pin2") {
+      record.gates.final = "pending";
+    }
     record.updated_at = new Date().toISOString();
     await syncTelegramMessage(record);
     await telegramRequest("answerCallbackQuery", {
       callback_query_id: cb.id,
-      text: `Approved ${record.full_name} (${formatETB(record.loan_amount)})`,
+      text: `Approved ${gate.toUpperCase()} for ${record.full_name}`,
     });
   } else if (action === "reject") {
-    record.status = "REJECTED";
-    record.stage = "rejected";
+    record.gates[gate] = "rejected";
+    if (gate === "final") {
+      record.gates.final = "rejected";
+    }
     record.updated_at = new Date().toISOString();
     await syncTelegramMessage(record);
     await telegramRequest("answerCallbackQuery", {
       callback_query_id: cb.id,
-      text: `Rejected ${record.full_name}`,
+      text: `Rejected ${gate.toUpperCase()} for ${record.full_name}`,
     });
   }
 
